@@ -14,6 +14,8 @@ body{margin:0;height:100vh;height:100dvh;overflow:auto;background:var(--desk);co
 body.embedded{background:var(--desk)}
 body.embedded #bar{display:none}
 body.embedded #viewer{padding-top:18px}
+#embeddedPage{display:none}
+body.embedded #embeddedPage{position:fixed;top:8px;left:50%;z-index:6;transform:translateX(-50%);min-width:96px;text-align:center;padding:5px 10px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--chrome) 94%,transparent);color:var(--ink);font-size:13px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.12);pointer-events:none}
 #bar{position:fixed;top:0;left:0;right:0;height:48px;z-index:5;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--chrome);border-bottom:1px solid var(--line)}
 #bar button,.btn{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:8px;padding:5px 11px;cursor:pointer}
 #bar button:hover,.btn:hover{background:var(--desk)}
@@ -110,6 +112,7 @@ code{font:14px ui-monospace,Consolas,monospace;background:var(--desk);padding:1p
   <button id="chatBtn">Chat</button><button id="focusReadBtn">FocusRead</button><button id="theme">Day</button><button id="keyBtn">Key</button>
   <span id="status"></span>
 </header>
+<div id="embeddedPage" aria-live="polite">Page 1 / 1</div>
 <main id="viewer"></main>
 <div id="empty"><h1>Open a book or paper</h1>
   <p>Select any passage, choose Explain, and get a short gloss plus a deeper expert reading tied to the whole document. Highlight it, or ask the chat about it.</p>
@@ -456,7 +459,8 @@ document.addEventListener("keydown",(event)=>{
   else if(event.key === "Escape"){stopFocusRead();setFocusReadOpen(false);}
 });
 function visiblePage(){const y=V.scrollTop+120;for(const p of V.children)if(p.offsetTop+p.offsetHeight>y)return+p.dataset.n;return 1}
-function reportLibraryProgress(){if(window.parent!==window&&cur&&pdf)window.parent.postMessage({type:"library-reader-progress",page:visiblePage(),total:pdf.numPages},location.origin)}
+function updateEmbeddedPage(){if(!pdf)return;$("embeddedPage").textContent=`Page ${visiblePage()} / ${pdf.numPages}`}
+function reportLibraryProgress(){updateEmbeddedPage();if(window.parent!==window&&cur&&pdf)window.parent.postMessage({type:"library-reader-progress",page:visiblePage(),total:pdf.numPages},location.origin)}
 window.addEventListener("message",async e=>{if(e.origin!==location.origin||e.data?.type!=="library-reader-open-pdf"||!(e.data.blob instanceof Blob))return;
   try{await openBuf(await e.data.blob.arrayBuffer(),String(e.data.filename||"Library PDF"),e.data.startPage);reportLibraryProgress()}catch(x){setStatus("Error: "+x.message)}});
 
@@ -558,7 +562,7 @@ function onSelect(e){const sel=getSelection(),text=sel.toString().replace(/\s+/g
   if(cur&&text.length>=3&&sel.rangeCount){const range=sel.getRangeAt(0),rects=selRects(range);if(!rects.length)return hideTip();
     pending={text,page:rects[0].p,rects,hlId:null};showTip(range.getBoundingClientRect())}
   else if(e){const h=cur&&hlAt(e);if(h){pending={text:h.text,page:h.rects[0].p,hlId:h.id};showTip({left:e.clientX,width:0,top:e.clientY,bottom:e.clientY})}else hideTip()}}
-V.addEventListener("mousedown",()=>{md=true;hideTip()});document.addEventListener("mouseup",()=>{md=false});V.addEventListener("scroll",()=>{hideTip();if(!layingOut&&cur&&pdf){LS.set("page:"+cur.id,String(visiblePage()));reportLibraryProgress()}});
+V.addEventListener("mousedown",()=>{md=true;hideTip()});document.addEventListener("mouseup",()=>{md=false});V.addEventListener("scroll",()=>{hideTip();updateEmbeddedPage();if(!layingOut&&cur&&pdf){LS.set("page:"+cur.id,String(visiblePage()));reportLibraryProgress()}});
 V.addEventListener("mouseup",e=>setTimeout(()=>onSelect(e),30));
 let st;document.addEventListener("selectionchange",()=>{clearTimeout(st);st=setTimeout(()=>{if(!md)onSelect(null)},800)});   /* touch screens */
 $("tip").addEventListener("mousedown",e=>e.preventDefault());
