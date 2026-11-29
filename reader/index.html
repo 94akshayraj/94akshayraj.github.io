@@ -29,7 +29,7 @@ body.embedded #embeddedSummary{display:block;position:fixed;top:8px;left:12px;z-
 #status{margin-left:auto;color:var(--mute);font-size:13px}
 #viewer{position:absolute;inset:0;overflow:auto;padding:64px 24px 80px;text-align:center;transition:right .25s}
 body.panel #viewer{right:33.333vw}
-body.summary #viewer{left:280px}
+body.summary #viewer{left:360px}
 body.summary.panel #viewer{right:33.333vw}
 .page{position:relative;margin:0 auto 18px;background:var(--pagebg);box-shadow:0 2px 12px rgba(0,0,0,.18)}
 .page canvas{display:block}
@@ -48,7 +48,7 @@ body[data-theme=night] .page canvas{filter:invert(.9) hue-rotate(180deg)}
 body.has-doc #empty{display:none}
 #side{position:fixed;top:0;right:0;bottom:0;width:33.333vw;z-index:7;background:var(--chrome);border-left:1px solid var(--line);display:flex;flex-direction:column;transform:translateX(102%);transition:transform .25s}
 body.panel #side{transform:none}
-#summary{position:fixed;top:0;left:0;bottom:0;width:280px;z-index:8;background:var(--chrome);border-right:1px solid var(--line);display:flex;flex-direction:column;transform:translateX(-102%);transition:transform .25s}
+#summary{position:fixed;top:0;left:0;bottom:0;width:360px;z-index:8;background:var(--chrome);border-right:1px solid var(--line);display:flex;flex-direction:column;transform:translateX(-102%);transition:transform .25s}
 body.summary #summary{transform:none}
 .summary-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
 .summary-header strong{font-size:15px}
@@ -57,12 +57,18 @@ body.summary #summary{transform:none}
 .summary-search input{width:100%;border:1px solid var(--line);border-radius:9px;background:var(--desk);color:var(--ink);padding:8px 10px;font:13px system-ui}
 #summaryIndex{flex:1;min-height:0;overflow:auto;padding:8px 10px 18px}
 .summary-empty{padding:16px 8px;color:var(--mute);font-size:13px;line-height:1.5}
-.summary-item{width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);padding:11px 8px 12px;cursor:pointer;border-radius:8px}
+.summary-overview{margin:8px 10px 10px;padding:12px;border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--accent) 8%,var(--chrome))}
+.summary-overview-label{display:block;margin-bottom:5px;color:var(--accent);font:700 10px system-ui;text-transform:uppercase;letter-spacing:.09em}
+.summary-overview p{margin:0;color:var(--ink);font:14px/1.45 Georgia,serif}
+.summary-item{width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);padding:12px 8px 14px;cursor:pointer;border-radius:8px}
 .summary-item:hover,.summary-item.active{background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .summary-title-row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
-.summary-title-row strong{font-size:13px;line-height:1.35}
+.summary-title-row strong{font-size:14px;line-height:1.35}
 .summary-page{flex:none;color:var(--mute);font-size:11px;font-weight:700}
-.summary-preview{display:block;margin-top:6px;color:var(--mute);font-size:12px;line-height:1.45}
+.summary-broad-label,.summary-narrow-label{display:block;margin-top:9px;color:var(--accent);font:700 10px system-ui;text-transform:uppercase;letter-spacing:.07em}
+.summary-broad{display:block;margin-top:4px;color:var(--ink);font:13px/1.45 Georgia,serif}
+.summary-narrow{margin:4px 0 0;padding-left:16px;color:var(--mute);font-size:12px;line-height:1.42}
+.summary-narrow li{margin:3px 0}
 .tabs{display:flex;gap:2px;padding:10px 16px 0;border-bottom:1px solid var(--line)}
 .tabs>button:not(#close){background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;color:var(--mute);font:600 14px system-ui;cursor:pointer}
 .tabs>button.on{color:var(--ink);border-color:var(--accent)}
@@ -115,7 +121,7 @@ code{font:14px ui-monospace,Consolas,monospace;background:var(--desk);padding:1p
 #modal input{width:100%;padding:8px;margin:4px 0 10px;font-size:14px;color:var(--ink);background:var(--desk);border:1px solid var(--line);border-radius:8px}
 #modal small{color:var(--mute);display:block;margin-bottom:10px}#modal a{color:var(--accent)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media(max-width:1100px){body.panel #viewer{right:0;padding-bottom:46vh}#side{top:auto;left:0;width:100%;height:44vh;border-left:0;border-top:1px solid var(--line);transform:translateY(102%)}body.summary #viewer,body.summary.panel #viewer{left:0;right:0}#summary{top:48px;width:min(280px,86vw)}body.embedded #summary{top:0}}
+@media(max-width:1100px){body.panel #viewer{right:0;padding-bottom:46vh}#side{top:auto;left:0;width:100%;height:44vh;border-left:0;border-top:1px solid var(--line);transform:translateY(102%)}body.summary #viewer,body.summary.panel #viewer{left:0;right:0}#summary{top:48px;width:min(360px,86vw)}body.embedded #summary{top:0}}
 @media(max-width:600px){#bar{gap:6px;padding:0 8px}#bar button,.btn{padding:5px 8px}}
 </style>
 </head>
@@ -136,6 +142,7 @@ code{font:14px ui-monospace,Consolas,monospace;background:var(--desk);padding:1p
 <aside id="summary" aria-label="Chapter summary index">
   <div class="summary-header"><strong>Chapter Summary</strong><button id="summaryClose" type="button" title="Close summary index" aria-label="Close summary index">&times;</button></div>
   <label class="summary-search"><span hidden>Search summary index</span><input id="summarySearch" type="search" placeholder="Search chapters"></label>
+  <div id="summaryOverview"></div>
   <div id="summaryIndex"></div>
 </aside>
 <main id="viewer"></main>
@@ -282,17 +289,36 @@ function cleanSummaryText(text){
 }
 function makeSummary(pages,startPage,endPage){
   const text=cleanSummaryText(pages.slice(startPage-1,endPage).join(" "));
-  if(!text)return "No readable text was found in this section.";
+  if(!text)return {broad:"No readable text was found in this section.",narrow:[]};
   const sentences=(text.match(/[^.!?]+(?:[.!?]+|$)/g)||[text])
     .map(value=>value.trim())
-    .filter(value=>value.length>20);
-  let summary="";
-  for(const sentence of sentences){
-    if(summary && summary.length+sentence.length>520)break;
-    summary+=(summary?" ":"")+sentence;
-    if(summary.length>260)break;
+    .filter(value=>value.length>=35&&value.length<=280)
+    .filter(value=>!/\b(doi|isbn|copyright|all rights reserved)\b/i.test(value));
+  if(!sentences.length)return {broad:text.slice(0,220)+(text.length>220?"...":""),narrow:[]};
+
+  const score=sentence=>{
+    let value=45-Math.abs(150-sentence.length)/8;
+    const lower=sentence.toLowerCase();
+    for(const word of ["therefore","however","results","findings","concludes","conclusion","shows","demonstrates","suggests","indicates","significant","propose","method","approach","increase","decrease","compared","evidence","implication"]){
+      if(lower.includes(word))value+=10;
+    }
+    if(/\b\d+(?:\.\d+)?(?:%|x|-fold)?\b/.test(sentence))value+=8;
+    return value;
+  };
+  const broad=sentences[0].length>220?sentences[0].slice(0,217)+"...":sentences[0];
+  const ranked=[...sentences].sort((a,b)=>score(b)-score(a));
+  const narrow=[];
+  for(const sentence of ranked){
+    if(narrow.includes(sentence)||sentence===sentences[0])continue;
+    narrow.push(sentence.length>220?sentence.slice(0,217)+"...":sentence);
+    if(narrow.length===3)break;
   }
-  return summary.length>520?summary.slice(0,517)+"...":summary||text.slice(0,520)+(text.length>520?"...":"");
+  if(!narrow.length){
+    for(const sentence of sentences.slice(1,4)){
+      if(!narrow.includes(sentence))narrow.push(sentence.length>220?sentence.slice(0,217)+"...":sentence);
+    }
+  }
+  return {broad,narrow};
 }
 async function outlineDestPage(dest){
   if(!dest)return null;
@@ -311,10 +337,20 @@ function flattenOutline(items,depth=0,out=[]){
 }
 function renderSummaryIndex(query=""){
   const box=$("summaryIndex");
+  const overview=$("summaryOverview");
   if(!cur)return;
   const items=cur.summaryIndex||[];
   const needle=query.trim().toLowerCase();
-  const visible=needle?items.filter(item=>(item.title+" "+item.preview).toLowerCase().includes(needle)):items;
+  if(!needle&&cur.executiveSummary){
+    overview.textContent="";
+    const card=document.createElement("div");card.className="summary-overview";
+    const label=document.createElement("span");label.className="summary-overview-label";label.textContent="Whole-paper takeaway";
+    const copy=document.createElement("p");copy.textContent=cur.executiveSummary;
+    card.append(label,copy);overview.appendChild(card);
+  }else{
+    overview.textContent="";
+  }
+  const visible=needle?items.filter(item=>(item.title+" "+item.summary.broad+" "+item.summary.narrow.join(" ")).toLowerCase().includes(needle)):items;
   box.textContent="";
   if(!visible.length){
     const empty=document.createElement("div");empty.className="summary-empty";
@@ -329,8 +365,15 @@ function renderSummaryIndex(query=""){
     title.style.paddingLeft=`${Math.min(item.depth||0,3)*8}px`;
     const page=document.createElement("span");page.className="summary-page";page.textContent=`${item.startPage}${item.endPage>item.startPage?`–${item.endPage}`:""}`;
     row.append(title,page);
-    const preview=document.createElement("span");preview.className="summary-preview";preview.textContent=item.preview;
-    button.append(row,preview);
+    const broadLabel=document.createElement("span");broadLabel.className="summary-broad-label";broadLabel.textContent="At a glance";
+    const broad=document.createElement("span");broad.className="summary-broad";broad.textContent=item.summary.broad;
+    button.append(row,broadLabel,broad);
+    if(item.summary.narrow.length){
+      const narrowLabel=document.createElement("span");narrowLabel.className="summary-narrow-label";narrowLabel.textContent="Key details";
+      const narrow=document.createElement("ul");narrow.className="summary-narrow";
+      for(const detail of item.summary.narrow){const li=document.createElement("li");li.textContent=detail;narrow.appendChild(li);}
+      button.append(narrowLabel,narrow);
+    }
     button.onclick=()=>{
       const target=V.querySelector(`[data-n="${item.startPage}"]`);
       if(target){V.scrollTop=target.offsetTop-48;reportLibraryProgress();}
@@ -360,16 +403,23 @@ async function buildSummaryIndex(){
     index=located.map((entry,i)=>{
       const startPage=entry.startPage;
       const endPage=Math.max(startPage,located[i+1]?located[i+1].startPage-1:pdf.numPages);
-      return {...entry,endPage,preview:makeSummary(pages,startPage,endPage)};
+      return {...entry,endPage,summary:makeSummary(pages,startPage,endPage)};
     });
   }else{
     const sectionSize=10;
     for(let start=1;start<=pdf.numPages;start+=sectionSize){
       const end=Math.min(pdf.numPages,start+sectionSize-1);
-      index.push({title:`Section ${index.length+1}`,depth:0,startPage:start,endPage:end,preview:makeSummary(pages,start,end)});
+      index.push({title:`Section ${index.length+1}`,depth:0,startPage:start,endPage:end,summary:makeSummary(pages,start,end)});
     }
   }
   cur.summaryIndex=index;
+  if(index.length){
+    const first=index[0]?.summary?.broad;
+    const last=index[index.length-1]?.summary?.broad;
+    cur.executiveSummary=last&&last!==first?`Overall: ${first} The later sections lead toward this conclusion: ${last}`:`Overall: ${first||"The document has been organized by chapter or section."}`;
+  }else{
+    cur.executiveSummary="";
+  }
   renderSummaryIndex($("summarySearch").value||"");
   setStatus(index.length?`Summary index: ${index.length} sections`:"Ready");
 }
