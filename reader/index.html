@@ -287,29 +287,74 @@ function cleanSummaryText(text){
     .replace(/\s+/g," ")
     .trim();
 }
-function makeSummary(pages,startPage,endPage){
+function normalizeSummarySentence(sentence){
+  return sentence.toLowerCase()
+    .replace(/[^a-z0-9]+/g," ")
+    .replace(/\b(the|a|an|and|or|but|of|to|in|on|for|with|by|as|is|are|was|were|be|been|that|this|these|those|from|at|it|its|we|our)\b/g," ")
+    .replace(/\s+/g," ")
+    .trim();
+}
+function summarySentences(text){
+  return (text.match(/[^.!?]+(?:[.!?]+|$)/g)||[text])
+    .map(value=>value.trim())
+    .filter(value=>value.length>=45&&value.length<=300)
+    .filter(value=>!/\b(doi|isbn|copyright|all rights reserved|table of contents|references|page\s+\d+)\b/i.test(value))
+    .filter(value=>!/^(chapter|section|appendix)\b/i.test(value))
+    .filter(value=>normalizeSummarySentence(value).length>=18);
+}
+function scoreSummarySentence(sentence,documentSentenceCounts,key){
+  let value=55-Math.abs(150-sentence.length)/8;
+  const lower=sentence.toLowerCase();
+  const documentCount=documentSentenceCounts.get(key||normalizeSummarySentence(sentence))||1;
+  if(documentCount>2)value-=18;
+  if(documentCount>4)value-=25;
+  for(const word of ["therefore","however","results","findings","concludes","conclusion","shows","demonstrates","suggests","indicates","significant","propose","method","approach","increase","decrease","compared","evidence","implication"]){
+    if(lower.includes(word))value+=10;
+  }
+  if(/\b\d+(?:\.\d+)?(?:%|x|-fold)?\b/.test(sentence))value+=8;
+  return value;
+}
+function makeSummary(pages,startPage,endPage,documentSentenceCounts){
+  documentSentenceCounts=documentSentenceCounts||new Map();
   const text=cleanSummaryText(pages.slice(startPage-1,endPage).join(" "));
   if(!text)return {broad:"No readable text was found in this section.",narrow:[]};
-  const sentences=(text.match(/[^.!?]+(?:[.!?]+|$)/g)||[text])
-    .map(value=>value.trim())
-    .filter(value=>value.length>=35&&value.length<=280)
-    .filter(value=>!/\b(doi|isbn|copyright|all rights reserved)\b/i.test(value));
+  const sentences=summarySentences(text);
   if(!sentences.length)return {broad:text.slice(0,220)+(text.length>220?"...":""),narrow:[]};
 
   const score=sentence=>{
-    let value=45-Math.abs(150-sentence.length)/8;
+    let value=55-Math.abs(150-sentence.length)/8;
     const lower=sentence.toLowerCase();
+    const key=normalizeSummarySentence(sentence);
+    const documentCount=documentSentenceCounts.get(key)||1;
+    if(documentCount>2)value-=18;
+    if(documentCount>4)value-=25;
     for(const word of ["therefore","however","results","findings","concludes","conclusion","shows","demonstrates","suggests","indicates","significant","propose","method","approach","increase","decrease","compared","evidence","implication"]){
       if(lower.includes(word))value+=10;
     }
     if(/\b\d+(?:\.\d+)?(?:%|x|-fold)?\b/.test(sentence))value+=8;
     return value;
   };
-  const broad=sentences[0].length>220?sentences[0].slice(0,217)+"...":sentences[0];
-  const ranked=[...sentences].sort((a,b)=>score(b)-score(a));
+  const unique=[];
+  const keys=new Set();
+  for(const sentence of sentences){
+    const key=normalizeSummarySentence(sentence);
+    if(keys.has(key))continue;
+    let substantiallyRepeated=false;
+    for(const existingKey of keys){
+      const overlap=[...new Set(key.split(" ").filter(word=>word.length>4))]
+        .filter(word=>existingKey.includes(word)).length;
+      if(overlap>=4){substantiallyRepeated=true;break;}
+    }
+    if(substantiallyRepeated)continue;
+    keys.add(key);unique.push(sentence);
+  }
+  if(!unique.length)return {broad:sentences[0].slice(0,220)+(sentences[0].length>220?"...":""),narrow:[]};
+
+  const ranked=[...unique].sort((a,b)=>score(b)-score(a));
+  const broad=ranked[0].length>220?ranked[0].slice(0,217)+"...":ranked[0];
   const narrow=[];
   for(const sentence of ranked){
-    if(narrow.includes(sentence)||sentence===sentences[0])continue;
+    if(narrow.includes(sentence)||sentence===ranked[0])continue;
     narrow.push(sentence.length>220?sentence.slice(0,217)+"...":sentence);
     if(narrow.length===3)break;
   }
@@ -386,6 +431,31 @@ function renderSummaryIndex(query=""){
 async function buildSummaryIndex(){
   if(!cur||!pdf)return;
   const pages=cur.pages||[];
+  const documentSentenceCounts=new Map();
+  const documentSentences=[];
+  for(let pageIndex=0;pageIndex<pages.length;pageIndex++){
+    for(const sentence of summarySentences(cleanSummaryText(pages[pageIndex]))){
+      const key=normalizeSummarySentence(sentence);
+      if(!key)continue;
+      documentSentenceCounts.set(key,(documentSentenceCounts.get(key)||0)+1);
+      documentSentences.push(sentence);
+    }
+  }
+  const documentUnique=[];
+  const documentKeys=new Set();
+  const rankedDocumentSentences=[...documentSentences].sort((a,b)=>{
+    const keyA=normalizeSummarySentence(a),keyB=normalizeSummarySentence(b);
+    const scoreA=scoreSummarySentence(a,documentSentenceCounts,keyA);
+    const scoreB=scoreSummarySentence(b,documentSentenceCounts,keyB);
+    return scoreB-scoreA;
+  });
+  for(const sentence of rankedDocumentSentences){
+    const key=normalizeSummarySentence(sentence);
+    if(documentKeys.has(key))continue;
+    documentKeys.add(key);
+    documentUnique.push(sentence);
+    if(documentUnique.length===4)break;
+  }
   let entries=[];
   try{
     entries=flattenOutline(await pdf.getOutline()||[]);
@@ -403,20 +473,43 @@ async function buildSummaryIndex(){
     index=located.map((entry,i)=>{
       const startPage=entry.startPage;
       const endPage=Math.max(startPage,located[i+1]?located[i+1].startPage-1:pdf.numPages);
-      return {...entry,endPage,summary:makeSummary(pages,startPage,endPage)};
+      return {...entry,endPage,summary:makeSummary(pages,startPage,endPage,documentSentenceCounts)};
     });
   }else{
     const sectionSize=10;
     for(let start=1;start<=pdf.numPages;start+=sectionSize){
       const end=Math.min(pdf.numPages,start+sectionSize-1);
-      index.push({title:`Section ${index.length+1}`,depth:0,startPage:start,endPage:end,summary:makeSummary(pages,start,end)});
+      index.push({title:`Section ${index.length+1}`,depth:0,startPage:start,endPage:end,summary:makeSummary(pages,start,end,documentSentenceCounts)});
     }
   }
   cur.summaryIndex=index;
-  if(index.length){
-    const first=index[0]?.summary?.broad;
-    const last=index[index.length-1]?.summary?.broad;
-    cur.executiveSummary=last&&last!==first?`Overall: ${first} The later sections lead toward this conclusion: ${last}`:`Overall: ${first||"The document has been organized by chapter or section."}`;
+  const distributedKeys=new Set();
+  for(const item of cur.summaryIndex){
+    const summary=item.summary;
+    const candidates=[summary.broad,...summary.narrow];
+    const retained=[];
+    for(const candidate of candidates){
+      const key=normalizeSummarySentence(candidate);
+      if(!key)continue;
+      let repeated=distributedKeys.has(key);
+      if(!repeated){
+        const words=[...new Set(key.split(" ").filter(word=>word.length>4))];
+        for(const existingKey of distributedKeys){
+          const overlap=words.filter(word=>existingKey.includes(word)).length;
+          if(words.length&&overlap>=Math.max(4,Math.floor(words.length*.6))){repeated=true;break;}
+        }
+      }
+      if(repeated)continue;
+      distributedKeys.add(key);retained.push(candidate);
+      if(retained.length===4)break;
+    }
+    summary.broad=retained[0]||"This section develops the discussion within the scope above.";
+    summary.narrow=retained.slice(1);
+  }
+  if(documentUnique.length){
+    const overview=documentUnique[0].length>240?documentUnique[0].slice(0,237)+"...":documentUnique[0];
+    const supporting=documentUnique.slice(1,3).map(sentence=>sentence.length>180?sentence.slice(0,177)+"...":sentence);
+    cur.executiveSummary=`Overall: ${overview}${supporting.length?" Key context: "+supporting.join(" ") :" "}`;
   }else{
     cur.executiveSummary="";
   }
