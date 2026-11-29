@@ -16,6 +16,8 @@ body.embedded #bar{display:none}
 body.embedded #viewer{padding-top:18px}
 #embeddedPage{display:none}
 body.embedded #embeddedPage{display:block;position:fixed;top:8px;left:50%;z-index:6;transform:translateX(-50%);min-width:96px;text-align:center;padding:5px 10px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--chrome) 94%,transparent);color:var(--ink);font-size:13px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.12);pointer-events:none}
+#embeddedSummary{display:none}
+body.embedded #embeddedSummary{display:block;position:fixed;top:8px;left:12px;z-index:9;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--chrome) 94%,transparent);color:var(--ink);padding:6px 10px;font:700 12px system-ui;cursor:pointer}
 #bar{position:fixed;top:0;left:0;right:0;height:48px;z-index:5;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--chrome);border-bottom:1px solid var(--line)}
 #bar button,.btn{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:8px;padding:5px 11px;cursor:pointer}
 #bar button:hover,.btn:hover{background:var(--desk)}
@@ -27,6 +29,8 @@ body.embedded #embeddedPage{display:block;position:fixed;top:8px;left:50%;z-inde
 #status{margin-left:auto;color:var(--mute);font-size:13px}
 #viewer{position:absolute;inset:0;overflow:auto;padding:64px 24px 80px;text-align:center;transition:right .25s}
 body.panel #viewer{right:33.333vw}
+body.summary #viewer{left:280px}
+body.summary.panel #viewer{right:33.333vw}
 .page{position:relative;margin:0 auto 18px;background:var(--pagebg);box-shadow:0 2px 12px rgba(0,0,0,.18)}
 .page canvas{display:block}
 body[data-theme=paper] .page canvas{filter:sepia(.3) contrast(.95)}
@@ -44,6 +48,21 @@ body[data-theme=night] .page canvas{filter:invert(.9) hue-rotate(180deg)}
 body.has-doc #empty{display:none}
 #side{position:fixed;top:0;right:0;bottom:0;width:33.333vw;z-index:7;background:var(--chrome);border-left:1px solid var(--line);display:flex;flex-direction:column;transform:translateX(102%);transition:transform .25s}
 body.panel #side{transform:none}
+#summary{position:fixed;top:0;left:0;bottom:0;width:280px;z-index:8;background:var(--chrome);border-right:1px solid var(--line);display:flex;flex-direction:column;transform:translateX(-102%);transition:transform .25s}
+body.summary #summary{transform:none}
+.summary-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.summary-header strong{font-size:15px}
+#summaryClose{border:0;background:none;color:var(--mute);font-size:24px;cursor:pointer}
+.summary-search{margin:12px 14px 4px}
+.summary-search input{width:100%;border:1px solid var(--line);border-radius:9px;background:var(--desk);color:var(--ink);padding:8px 10px;font:13px system-ui}
+#summaryIndex{flex:1;min-height:0;overflow:auto;padding:8px 10px 18px}
+.summary-empty{padding:16px 8px;color:var(--mute);font-size:13px;line-height:1.5}
+.summary-item{width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);padding:11px 8px 12px;cursor:pointer;border-radius:8px}
+.summary-item:hover,.summary-item.active{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.summary-title-row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.summary-title-row strong{font-size:13px;line-height:1.35}
+.summary-page{flex:none;color:var(--mute);font-size:11px;font-weight:700}
+.summary-preview{display:block;margin-top:6px;color:var(--mute);font-size:12px;line-height:1.45}
 .tabs{display:flex;gap:2px;padding:10px 16px 0;border-bottom:1px solid var(--line)}
 .tabs>button:not(#close){background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;color:var(--mute);font:600 14px system-ui;cursor:pointer}
 .tabs>button.on{color:var(--ink);border-color:var(--accent)}
@@ -96,7 +115,7 @@ code{font:14px ui-monospace,Consolas,monospace;background:var(--desk);padding:1p
 #modal input{width:100%;padding:8px;margin:4px 0 10px;font-size:14px;color:var(--ink);background:var(--desk);border:1px solid var(--line);border-radius:8px}
 #modal small{color:var(--mute);display:block;margin-bottom:10px}#modal a{color:var(--accent)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media(max-width:1100px){body.panel #viewer{right:0;padding-bottom:46vh}#side{top:auto;left:0;width:100%;height:44vh;border-left:0;border-top:1px solid var(--line);transform:translateY(102%)}}
+@media(max-width:1100px){body.panel #viewer{right:0;padding-bottom:46vh}#side{top:auto;left:0;width:100%;height:44vh;border-left:0;border-top:1px solid var(--line);transform:translateY(102%)}body.summary #viewer,body.summary.panel #viewer{left:0;right:0}#summary{top:48px;width:min(280px,86vw)}body.embedded #summary{top:0}}
 @media(max-width:600px){#bar{gap:6px;padding:0 8px}#bar button,.btn{padding:5px 8px}}
 </style>
 </head>
@@ -109,10 +128,16 @@ code{font:14px ui-monospace,Consolas,monospace;background:var(--desk);padding:1p
     <span id="zoomValue">100%</span>
     <button id="zoomIn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
   </div>
-  <button id="chatBtn">Chat</button><button id="focusReadBtn">FocusRead</button><button id="theme">Day</button><button id="keyBtn">Key</button>
+  <button id="summaryBtn">Summary</button><button id="chatBtn">Chat</button><button id="focusReadBtn">FocusRead</button><button id="theme">Day</button><button id="keyBtn">Key</button>
   <span id="status"></span>
 </header>
 <div id="embeddedPage" aria-live="polite">Page 1 / 1</div>
+<button id="embeddedSummary" type="button">Summary</button>
+<aside id="summary" aria-label="Chapter summary index">
+  <div class="summary-header"><strong>Chapter Summary</strong><button id="summaryClose" type="button" title="Close summary index" aria-label="Close summary index">&times;</button></div>
+  <label class="summary-search"><span hidden>Search summary index</span><input id="summarySearch" type="search" placeholder="Search chapters"></label>
+  <div id="summaryIndex"></div>
+</aside>
 <main id="viewer"></main>
 <div id="empty"><h1>Open a book or paper</h1>
   <p>Select any passage, choose Explain, and get a short gloss plus a deeper expert reading tied to the whole document. Highlight it, or ask the chat about it.</p>
@@ -228,7 +253,7 @@ async function openBuf(buf,name,startPage){
   const id=await hash(buf);let d=null;try{d=await tx("readonly",s=>s.get(id))}catch{}
   pdf=await pdfjsLib.getDocument({data:buf.slice(0)}).promise;
   hls=JSON.parse(LS.get("hl:"+id,"[]"));chat=[];ctx=null;zoomLocked=false;renderChat();renderCtx();hideTip();closePanel();
-  cur={id,name,pages:d?d.pages:null};await layout();document.body.classList.add("has-doc");
+  cur={id,name,pages:d?d.pages:null,summaryIndex:[]};await layout();document.body.classList.add("has-doc");
   const requestedPage=Number(startPage);
   const initialPage=Number.isFinite(requestedPage)&&requestedPage>0?requestedPage:1;
   const pageNumber=Math.max(1,Math.min(pdf.numPages,Math.trunc(Number.isFinite(initialPage)?initialPage:1)||1));
@@ -236,6 +261,7 @@ async function openBuf(buf,name,startPage){
   LS.set("page:"+id,String(pageNumber));
   if(!d){setStatus("Reading text...");const pages=await extract(pdf);cur.pages=pages;
     try{await tx("readwrite",s=>s.put({id,name,pages,blob:new Blob([buf],{type:"application/pdf"})}))}catch{}}
+  await buildSummaryIndex();
   const l=getLib().filter(x=>x.id!==id);l.unshift({id,name});LS.set("lib",JSON.stringify(l.slice(0,50)));refreshLib();
   setStatus(cur.pages.join("").trim().length<300?"No readable text (scanned PDF?)":"Ready");
 }
@@ -244,6 +270,113 @@ $("docs").onchange=async e=>{if(!e.target.value)return;try{const d=await tx("rea
   if(!d)return setStatus("That book is no longer stored in this browser.");await openBuf(await d.blob.arrayBuffer(),d.name,LS.get("page:"+d.id,"1"))}catch(x){setStatus("Error: "+x.message)}};
 document.addEventListener("dragover",e=>e.preventDefault());
 document.addEventListener("drop",async e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f&&f.type==="application/pdf")try{await openBuf(await f.arrayBuffer(),f.name)}catch(x){setStatus("Error: "+x.message)}});
+
+/* ---------- chapter summary index ---------- */
+function cleanSummaryText(text){
+  return String(text||"")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g," ")
+    .replace(/\s+/g," ")
+    .replace(/\bPage\s+\d+\b/gi," ")
+    .replace(/\s+/g," ")
+    .trim();
+}
+function makeSummary(pages,startPage,endPage){
+  const text=cleanSummaryText(pages.slice(startPage-1,endPage).join(" "));
+  if(!text)return "No readable text was found in this section.";
+  const sentences=(text.match(/[^.!?]+(?:[.!?]+|$)/g)||[text])
+    .map(value=>value.trim())
+    .filter(value=>value.length>20);
+  let summary="";
+  for(const sentence of sentences){
+    if(summary && summary.length+sentence.length>520)break;
+    summary+=(summary?" ":"")+sentence;
+    if(summary.length>260)break;
+  }
+  return summary.length>520?summary.slice(0,517)+"...":summary||text.slice(0,520)+(text.length>520?"...":"");
+}
+async function outlineDestPage(dest){
+  if(!dest)return null;
+  try{
+    const resolved=typeof dest==="string"?await pdf.getDestination(dest):dest;
+    if(Array.isArray(resolved)&&resolved[0])return (await pdf.getPageIndex(resolved[0]))+1;
+  }catch{}
+  return null;
+}
+function flattenOutline(items,depth=0,out=[]){
+  for(const item of items||[]){
+    out.push({title:String(item.title||"Untitled section").trim(),dest:item.dest,depth});
+    if(item.items&&item.items.length)flattenOutline(item.items,depth+1,out);
+  }
+  return out;
+}
+function renderSummaryIndex(query=""){
+  const box=$("summaryIndex");
+  if(!cur)return;
+  const items=cur.summaryIndex||[];
+  const needle=query.trim().toLowerCase();
+  const visible=needle?items.filter(item=>(item.title+" "+item.preview).toLowerCase().includes(needle)):items;
+  box.textContent="";
+  if(!visible.length){
+    const empty=document.createElement("div");empty.className="summary-empty";
+    empty.textContent=items.length?"No chapters match this search.":"No readable chapter index is available.";
+    box.appendChild(empty);return;
+  }
+  for(const item of visible){
+    const button=document.createElement("button");
+    button.type="button";button.className="summary-item";button.dataset.page=String(item.startPage);
+    const row=document.createElement("span");row.className="summary-title-row";
+    const title=document.createElement("strong");title.textContent=item.title;
+    title.style.paddingLeft=`${Math.min(item.depth||0,3)*8}px`;
+    const page=document.createElement("span");page.className="summary-page";page.textContent=`${item.startPage}${item.endPage>item.startPage?`–${item.endPage}`:""}`;
+    row.append(title,page);
+    const preview=document.createElement("span");preview.className="summary-preview";preview.textContent=item.preview;
+    button.append(row,preview);
+    button.onclick=()=>{
+      const target=V.querySelector(`[data-n="${item.startPage}"]`);
+      if(target){V.scrollTop=target.offsetTop-48;reportLibraryProgress();}
+      document.querySelectorAll(".summary-item").forEach(el=>el.classList.remove("active"));
+      button.classList.add("active");
+    };
+    box.appendChild(button);
+  }
+}
+async function buildSummaryIndex(){
+  if(!cur||!pdf)return;
+  const pages=cur.pages||[];
+  let entries=[];
+  try{
+    entries=flattenOutline(await pdf.getOutline()||[]);
+  }catch{
+    entries=[];
+  }
+  const located=[];
+  for(const entry of entries){
+    const startPage=await outlineDestPage(entry.dest);
+    if(startPage&&startPage>=1&&startPage<=pdf.numPages)located.push({...entry,startPage});
+  }
+  located.sort((a,b)=>a.startPage-b.startPage);
+  let index=[];
+  if(located.length){
+    index=located.map((entry,i)=>{
+      const startPage=entry.startPage;
+      const endPage=Math.max(startPage,located[i+1]?located[i+1].startPage-1:pdf.numPages);
+      return {...entry,endPage,preview:makeSummary(pages,startPage,endPage)};
+    });
+  }else{
+    const sectionSize=10;
+    for(let start=1;start<=pdf.numPages;start+=sectionSize){
+      const end=Math.min(pdf.numPages,start+sectionSize-1);
+      index.push({title:`Section ${index.length+1}`,depth:0,startPage:start,endPage:end,preview:makeSummary(pages,start,end)});
+    }
+  }
+  cur.summaryIndex=index;
+  renderSummaryIndex($("summarySearch").value||"");
+  setStatus(index.length?`Summary index: ${index.length} sections`:"Ready");
+}
+$("summaryBtn").onclick=()=>{document.body.classList.toggle("summary");if(document.body.classList.contains("summary"))renderSummaryIndex($("summarySearch").value||"")};
+$("embeddedSummary").onclick=()=>{document.body.classList.toggle("summary");if(document.body.classList.contains("summary"))renderSummaryIndex($("summarySearch").value||"")};
+$("summaryClose").onclick=()=>document.body.classList.remove("summary");
+$("summarySearch").oninput=()=>renderSummaryIndex($("summarySearch").value);
 
 /* ---------- viewer ---------- */
 async function layout(preservePosition=false){
@@ -562,7 +695,14 @@ function onSelect(e){const sel=getSelection(),text=sel.toString().replace(/\s+/g
   if(cur&&text.length>=3&&sel.rangeCount){const range=sel.getRangeAt(0),rects=selRects(range);if(!rects.length)return hideTip();
     pending={text,page:rects[0].p,rects,hlId:null};showTip(range.getBoundingClientRect())}
   else if(e){const h=cur&&hlAt(e);if(h){pending={text:h.text,page:h.rects[0].p,hlId:h.id};showTip({left:e.clientX,width:0,top:e.clientY,bottom:e.clientY})}else hideTip()}}
-V.addEventListener("mousedown",()=>{md=true;hideTip()});document.addEventListener("mouseup",()=>{md=false});V.addEventListener("scroll",()=>{hideTip();updateEmbeddedPage();if(!layingOut&&cur&&pdf){LS.set("page:"+cur.id,String(visiblePage()));reportLibraryProgress()}});
+V.addEventListener("mousedown",()=>{md=true;hideTip()});document.addEventListener("mouseup",()=>{md=false});V.addEventListener("scroll",()=>{hideTip();updateEmbeddedPage();if(!layingOut&&cur&&pdf){
+  const page=visiblePage();LS.set("page:"+cur.id,String(page));reportLibraryProgress();
+  if(cur.summaryIndex?.length){
+    let active=cur.summaryIndex[0];
+    for(const item of cur.summaryIndex){if(item.startPage<=page)active=item;else break}
+    document.querySelectorAll(".summary-item").forEach(el=>el.classList.toggle("active",el.dataset.page===String(active.startPage)));
+  }
+}});
 V.addEventListener("mouseup",e=>setTimeout(()=>onSelect(e),30));
 let st;document.addEventListener("selectionchange",()=>{clearTimeout(st);st=setTimeout(()=>{if(!md)onSelect(null)},800)});   /* touch screens */
 $("tip").addEventListener("mousedown",e=>e.preventDefault());
