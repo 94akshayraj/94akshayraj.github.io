@@ -385,7 +385,8 @@ async function buildSummaryIndex(){
   if(located.length){
     index=located.map((entry,i)=>{
       const startPage=entry.startPage;
-      const endPage=Math.max(startPage,located[i+1]?located[i+1].startPage-1:pdf.numPages);
+      const nextSection=located.slice(i+1).find(candidate=>candidate.depth<=entry.depth);
+      const endPage=Math.max(startPage,nextSection?nextSection.startPage-1:pdf.numPages);
       return {...entry,endPage};
     });
   }else{
@@ -416,32 +417,87 @@ async function generateResearchSummaries(){
   }
   const button=$("summaryGenerate");
   button.disabled=true;
-  $("summaryStatus").textContent="Reading the whole paper and mapping its argument...";
+  $("summaryStatus").textContent="Reading the paper to identify its central question and argument...";
   const controller=new AbortController();
   summaryCtrl=controller;
   const sectionOutline=sections.map((item,index)=>`${index+1}. ${item.title} (pages ${item.startPage}-${item.endPage})`).join("\n");
-  const system=`You are an expert linguistics research assistant. Read the entire paper before summarizing any section. Explain the research argument, not random representative sentences. Identify what each section contributes to the paper's reasoning, what linguistic claim or question it addresses, how the author tests or supports it (for example with corpus data, elicitation, judgments, experiments, comparative evidence, or formal analysis), what is found, and how the evidence bears on the claim. Preserve important contrasts, counterexamples, limitations, and the author's degree of certainty. Do not invent details or force a category when the paper does not provide one; use an empty string for unsupported fields. Make each section distinct and avoid repeating the same general claim. Do not include page numbers, running headers, or bibliographic boilerplate in summary prose; page navigation is shown separately. Return only valid JSON with this shape: {"overall":"...","sections":[{"claim":"...","evidence":"...","finding":"...","reasoning":"...","takeaway":"..."}]}. Include exactly one sections item per supplied outline entry, in the same order. Keep each field concise but substantive, usually one or two sentences. Overall should explain the paper's question, main contribution, and conclusion as one connected argument.`;
   try{
-    const response=await gem(system,`SECTION OUTLINE:\n${sectionOutline}\n\nFULL PAPER TEXT:\n${paper}`,7000,()=>{
-      if(cur?.id===referenceId)$("summaryStatus").textContent="Reading the whole paper and mapping its argument...";
-    },controller.signal);
+    const parseJson=response=>{
+      const text=response.trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,"");
+      const first=text.indexOf("{"),last=text.lastIndexOf("}");
+      if(first<0||last<first)throw new Error("The model response was not valid JSON.");
+      return JSON.parse(text.slice(first,last+1));
+    };
+    const normalizeSummary=raw=>{
+      if(!raw||typeof raw!=="object")return null;
+      const fields=["claim","evidence","finding","reasoning","takeaway"];
+      const summary=Object.fromEntries(fields.map(field=>[field,typeof raw[field]==="string"?raw[field].trim():""]));
+      if(!summary.takeaway)summary.takeaway=summary.claim||summary.finding;
+      return summary.takeaway?summary:null;
+    };
+    const overviewSystem=`Read the full linguistics paper and identify its central research question, main contribution, and overall conclusion as one connected argument. Ground every statement in the supplied text; do not infer missing findings. Ignore page numbers, headers, and bibliography. Return only JSON: {"overall":"one concise but substantive paragraph"}.`;
+    const overviewResponse=await gem(overviewSystem,`SECTION OUTLINE:\n${sectionOutline}\n\nFULL PAPER TEXT:\n${paper}`,1000,()=>{},controller.signal);
     if(cur?.id!==referenceId)return;
-    const json=response.trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,"");
-    const result=JSON.parse(json);
-    if(typeof result.overall!=="string"||!Array.isArray(result.sections)||result.sections.length!==sections.length){
-      throw new Error("The analysis did not return one complete summary for every section. Please try again.");
-    }
-    const required=["claim","evidence","finding","reasoning","takeaway"];
-    for(let i=0;i<sections.length;i++){
-      const summary=result.sections[i];
-      if(!summary||required.some(field=>typeof summary[field]!=="string")){
-        throw new Error("The analysis returned an incomplete section summary. Please try again.");
-      }
-      sections[i].aiSummary=Object.fromEntries(required.map(field=>[field,summary[field].trim()]));
-    }
-    cur.executiveSummary=result.overall.trim();
-    $("summaryStatus").textContent="Whole-paper analysis complete.";
+    const overview=parseJson(overviewResponse);
+    if(typeof overview.overall!=="string"||!overview.overall.trim())throw new Error("The paper-level overview was empty. Please try again.");
+    cur.executiveSummary=overview.overall.trim();
     renderSummaryIndex($("summarySearch").value||"");
+
+    const analysisSystem=`You are an expert linguistics research assistant. Read the supplied section in the context of the paper's overall argument. Explain the section's specific contribution, not a random representative sentence. Capture its claim or question; how the author tests or supports it (corpus, elicitation, judgments, experiment, comparative data, or formal analysis); what the evidence shows; and how the author reasons from that evidence, including contrasts, counterexamples, limitations, or uncertainty. Keep sections distinct; do not repeat the paper's general claim unless this section advances it. Do not invent details or force unsupported categories: use an empty string when the text does not support a field. Do not include page numbers or running headers in prose. Return only JSON with exactly one object for each requested ID: {"summaries":[{"id":1,"claim":"...","evidence":"...","finding":"...","reasoning":"...","takeaway":"..."}]}. Each field should usually be one concise sentence. The takeaway should explain what this section adds to the paper's argument.`;
+    const singleSystem=`${analysisSystem} Return a single summary object directly, without the summaries array or ID: {"claim":"...","evidence":"...","finding":"...","reasoning":"...","takeaway":"..."}.`;
+    const sectionText=section=>cur.pages.slice(section.startPage-1,section.endPage).map((text,index)=>`[Source page ${section.startPage+index}]\n${text}`).join("\n\n");
+    const batchSize=3;
+    const batchCount=Math.ceil(sections.length/batchSize);
+    const summarizeOne=async section=>{
+      const prompt=`PAPER-WIDE ARGUMENT:\n${cur.executiveSummary}\n\nSECTION TO SUMMARIZE:\n${section.title} (source pages ${section.startPage}-${section.endPage})\n\nSECTION TEXT:\n${sectionText(section)}`;
+      const response=await gem(singleSystem,prompt,900,()=>{},controller.signal);
+      const parsed=parseJson(response);
+      const summary=normalizeSummary(parsed.summary||parsed);
+      if(!summary)throw new Error(`The response for "${section.title}" did not contain a usable takeaway.`);
+      section.aiSummary=summary;
+    };
+    for(let offset=0;offset<sections.length;offset+=batchSize){
+      if(cur?.id!==referenceId)return;
+      const batch=sections.slice(offset,offset+batchSize);
+      const batchNumber=Math.floor(offset/batchSize)+1;
+      $("summaryStatus").textContent=`Analyzing section batch ${batchNumber} of ${batchCount}...`;
+      const batchPrompt=batch.map((section,index)=>`SECTION ID ${offset+index+1}: ${section.title} (source pages ${section.startPage}-${section.endPage})\n${sectionText(section)}`).join("\n\n");
+      let parsedItems=[];
+      try{
+        const response=await gem(analysisSystem,`PAPER-WIDE ARGUMENT:\n${cur.executiveSummary}\n\n${batchPrompt}`,1800,()=>{},controller.signal);
+        const parsed=parseJson(response);
+        if(Array.isArray(parsed.summaries))parsedItems=parsed.summaries;
+      }catch(error){
+        if(error.name==="AbortError")throw error;
+      }
+      if(cur?.id!==referenceId)return;
+      const assigned=new Set();
+      if(parsedItems.length===batch.length&&parsedItems.every(item=>item&&item.id==null)){
+        parsedItems.forEach((item,index)=>{
+          const summary=normalizeSummary(item);
+          if(summary){batch[index].aiSummary=summary;assigned.add(batch[index]);}
+        });
+      }else{
+        for(const item of parsedItems){
+          const id=Number(item?.id);
+          const section=sections[id-1];
+          if(!section||!batch.includes(section))continue;
+          const summary=normalizeSummary(item);
+          if(summary){section.aiSummary=summary;assigned.add(section);}
+        }
+      }
+      for(const section of batch){
+        if(assigned.has(section))continue;
+        try{
+          await summarizeOne(section);
+        }catch(error){
+          if(error.name==="AbortError")throw error;
+          throw new Error(`Could not summarize "${section.title}": ${error.message}`);
+        }
+      }
+      renderSummaryIndex($("summarySearch").value||"");
+    }
+    if(cur?.id===referenceId)$("summaryStatus").textContent="Whole-paper analysis complete.";
   }catch(error){
     if(error.name!=="AbortError"&&cur?.id===referenceId){
       $("summaryStatus").textContent=`Analysis failed: ${error.message}`;
