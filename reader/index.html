@@ -55,6 +55,10 @@ body.summary #summary{transform:none}
 #summaryClose{border:0;background:none;color:var(--mute);font-size:24px;cursor:pointer}
 .summary-search{margin:12px 14px 4px}
 .summary-search input{width:100%;border:1px solid var(--line);border-radius:9px;background:var(--desk);color:var(--ink);padding:8px 10px;font:13px system-ui}
+.summary-generate{display:flex;align-items:center;gap:8px;margin:8px 14px;color:var(--mute);font-size:11px}
+.summary-generate button{flex:none;border:0;border-radius:8px;background:var(--accent);color:var(--chrome);padding:7px 10px;font:600 11px system-ui;cursor:pointer}
+.summary-generate button:disabled{opacity:.6;cursor:wait}
+#summaryStatus{margin:0 14px 8px;color:var(--mute);font-size:11px;line-height:1.4}
 #summaryIndex{flex:1;min-height:0;overflow:auto;padding:8px 10px 18px}
 .summary-empty{padding:16px 8px;color:var(--mute);font-size:13px;line-height:1.5}
 .summary-overview{margin:8px 10px 10px;padding:12px;border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--accent) 8%,var(--chrome))}
@@ -69,6 +73,9 @@ body.summary #summary{transform:none}
 .summary-broad{display:block;margin-top:4px;color:var(--ink);font:13px/1.45 Georgia,serif}
 .summary-narrow{margin:4px 0 0;padding-left:16px;color:var(--mute);font-size:12px;line-height:1.42}
 .summary-narrow li{margin:3px 0}
+.summary-bucket{display:grid;grid-template-columns:52px 1fr;gap:5px 7px;margin-top:8px;font-size:12px;line-height:1.42}
+.summary-bucket-label{color:var(--accent);font:700 9px system-ui;text-transform:uppercase;letter-spacing:.06em;padding-top:2px}
+.summary-bucket-text{color:var(--mute)}
 .tabs{display:flex;gap:2px;padding:10px 16px 0;border-bottom:1px solid var(--line)}
 .tabs>button:not(#close){background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;color:var(--mute);font:600 14px system-ui;cursor:pointer}
 .tabs>button.on{color:var(--ink);border-color:var(--accent)}
@@ -142,6 +149,8 @@ code{font:14px ui-monospace,Consolas,monospace;background:var(--desk);padding:1p
 <aside id="summary" aria-label="Chapter summary index">
   <div class="summary-header"><strong>Chapter Summary</strong><button id="summaryClose" type="button" title="Close summary index" aria-label="Close summary index">&times;</button></div>
   <label class="summary-search"><span hidden>Search summary index</span><input id="summarySearch" type="search" placeholder="Search chapters"></label>
+  <div class="summary-generate"><button id="summaryGenerate" type="button">Analyze whole paper</button><span>Uses your Gemini key to connect claims, evidence, and findings.</span></div>
+  <div id="summaryStatus" aria-live="polite"></div>
   <div id="summaryOverview"></div>
   <div id="summaryIndex"></div>
 </aside>
@@ -233,7 +242,7 @@ if (embedded) document.body.classList.add("embedded");
 const LS={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:v}catch{return d}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
 const cfg=()=>({key:LS.get("gkey",""),model:LS.get("gmodel","gemini-3.5-flash-lite")});
 const FALLBACK=["gemini-3.5-flash-lite","gemini-3.1-flash-lite"],FULL=600000;
-let cur=null,pdf=null,SCALE=1.4,hls=[],pending=null,chat=[],ctx=null,busy=false,ctrl=null,md=false,zoomLocked=false,layingOut=false;
+let cur=null,pdf=null,SCALE=1.4,hls=[],pending=null,chat=[],ctx=null,busy=false,ctrl=null,summaryCtrl=null,md=false,zoomLocked=false,layingOut=false;
 const MIN_SCALE=.6,MAX_SCALE=2.3,ZOOM_STEP=.15;
 const setStatus=t=>{$("status").textContent=t};
 function updateZoomUI(){const pct=Math.round(SCALE*100);$("zoomValue").textContent=`${pct}%`;$("zoomOut").disabled=SCALE<=MIN_SCALE;$("zoomIn").disabled=SCALE>=MAX_SCALE;}
@@ -257,6 +266,8 @@ async function hash(buf){try{const h=await crypto.subtle.digest("SHA-256",buf);r
 async function extract(p){const out=[];for(let i=1;i<=p.numPages;i++){const pg=await p.getPage(i),tc=await pg.getTextContent();let t="";
   for(const it of tc.items)t+=it.str+(it.hasEOL?"\n":" ");out.push(t.replace(/[ \t]+/g," "));pg.cleanup();if(i%10===0)setStatus(`Reading text ${i}/${p.numPages}`)}return out}
 async function openBuf(buf,name,startPage){
+  if(summaryCtrl)summaryCtrl.abort();
+  summaryCtrl=null;
   const id=await hash(buf);let d=null;try{d=await tx("readonly",s=>s.get(id))}catch{}
   pdf=await pdfjsLib.getDocument({data:buf.slice(0)}).promise;
   hls=JSON.parse(LS.get("hl:"+id,"[]"));chat=[];ctx=null;zoomLocked=false;renderChat();renderCtx();hideTip();closePanel();
@@ -279,92 +290,6 @@ document.addEventListener("dragover",e=>e.preventDefault());
 document.addEventListener("drop",async e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f&&f.type==="application/pdf")try{await openBuf(await f.arrayBuffer(),f.name)}catch(x){setStatus("Error: "+x.message)}});
 
 /* ---------- chapter summary index ---------- */
-function cleanSummaryText(text){
-  return String(text||"")
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g," ")
-    .replace(/\s+/g," ")
-    .replace(/\bPage\s+\d+\b/gi," ")
-    .replace(/\s+/g," ")
-    .trim();
-}
-function normalizeSummarySentence(sentence){
-  return sentence.toLowerCase()
-    .replace(/[^a-z0-9]+/g," ")
-    .replace(/\b(the|a|an|and|or|but|of|to|in|on|for|with|by|as|is|are|was|were|be|been|that|this|these|those|from|at|it|its|we|our)\b/g," ")
-    .replace(/\s+/g," ")
-    .trim();
-}
-function summarySentences(text){
-  return (text.match(/[^.!?]+(?:[.!?]+|$)/g)||[text])
-    .map(value=>value.trim())
-    .filter(value=>value.length>=45&&value.length<=300)
-    .filter(value=>!/\b(doi|isbn|copyright|all rights reserved|table of contents|references|page\s+\d+)\b/i.test(value))
-    .filter(value=>!/^(chapter|section|appendix)\b/i.test(value))
-    .filter(value=>normalizeSummarySentence(value).length>=18);
-}
-function scoreSummarySentence(sentence,documentSentenceCounts,key){
-  let value=55-Math.abs(150-sentence.length)/8;
-  const lower=sentence.toLowerCase();
-  const documentCount=documentSentenceCounts.get(key||normalizeSummarySentence(sentence))||1;
-  if(documentCount>2)value-=18;
-  if(documentCount>4)value-=25;
-  for(const word of ["therefore","however","results","findings","concludes","conclusion","shows","demonstrates","suggests","indicates","significant","propose","method","approach","increase","decrease","compared","evidence","implication"]){
-    if(lower.includes(word))value+=10;
-  }
-  if(/\b\d+(?:\.\d+)?(?:%|x|-fold)?\b/.test(sentence))value+=8;
-  return value;
-}
-function makeSummary(pages,startPage,endPage,documentSentenceCounts){
-  documentSentenceCounts=documentSentenceCounts||new Map();
-  const text=cleanSummaryText(pages.slice(startPage-1,endPage).join(" "));
-  if(!text)return {broad:"No readable text was found in this section.",narrow:[]};
-  const sentences=summarySentences(text);
-  if(!sentences.length)return {broad:text.slice(0,220)+(text.length>220?"...":""),narrow:[]};
-
-  const score=sentence=>{
-    let value=55-Math.abs(150-sentence.length)/8;
-    const lower=sentence.toLowerCase();
-    const key=normalizeSummarySentence(sentence);
-    const documentCount=documentSentenceCounts.get(key)||1;
-    if(documentCount>2)value-=18;
-    if(documentCount>4)value-=25;
-    for(const word of ["therefore","however","results","findings","concludes","conclusion","shows","demonstrates","suggests","indicates","significant","propose","method","approach","increase","decrease","compared","evidence","implication"]){
-      if(lower.includes(word))value+=10;
-    }
-    if(/\b\d+(?:\.\d+)?(?:%|x|-fold)?\b/.test(sentence))value+=8;
-    return value;
-  };
-  const unique=[];
-  const keys=new Set();
-  for(const sentence of sentences){
-    const key=normalizeSummarySentence(sentence);
-    if(keys.has(key))continue;
-    let substantiallyRepeated=false;
-    for(const existingKey of keys){
-      const overlap=[...new Set(key.split(" ").filter(word=>word.length>4))]
-        .filter(word=>existingKey.includes(word)).length;
-      if(overlap>=4){substantiallyRepeated=true;break;}
-    }
-    if(substantiallyRepeated)continue;
-    keys.add(key);unique.push(sentence);
-  }
-  if(!unique.length)return {broad:sentences[0].slice(0,220)+(sentences[0].length>220?"...":""),narrow:[]};
-
-  const ranked=[...unique].sort((a,b)=>score(b)-score(a));
-  const broad=ranked[0].length>220?ranked[0].slice(0,217)+"...":ranked[0];
-  const narrow=[];
-  for(const sentence of ranked){
-    if(narrow.includes(sentence)||sentence===ranked[0])continue;
-    narrow.push(sentence.length>220?sentence.slice(0,217)+"...":sentence);
-    if(narrow.length===3)break;
-  }
-  if(!narrow.length){
-    for(const sentence of sentences.slice(1,4)){
-      if(!narrow.includes(sentence))narrow.push(sentence.length>220?sentence.slice(0,217)+"...":sentence);
-    }
-  }
-  return {broad,narrow};
-}
 async function outlineDestPage(dest){
   if(!dest)return null;
   try{
@@ -395,7 +320,7 @@ function renderSummaryIndex(query=""){
   }else{
     overview.textContent="";
   }
-  const visible=needle?items.filter(item=>(item.title+" "+item.summary.broad+" "+item.summary.narrow.join(" ")).toLowerCase().includes(needle)):items;
+  const visible=needle?items.filter(item=>(item.title+" "+JSON.stringify(item.aiSummary||"")).toLowerCase().includes(needle)):items;
   box.textContent="";
   if(!visible.length){
     const empty=document.createElement("div");empty.className="summary-empty";
@@ -410,14 +335,27 @@ function renderSummaryIndex(query=""){
     title.style.paddingLeft=`${Math.min(item.depth||0,3)*8}px`;
     const page=document.createElement("span");page.className="summary-page";page.textContent=`${item.startPage}${item.endPage>item.startPage?`–${item.endPage}`:""}`;
     row.append(title,page);
-    const broadLabel=document.createElement("span");broadLabel.className="summary-broad-label";broadLabel.textContent="At a glance";
-    const broad=document.createElement("span");broad.className="summary-broad";broad.textContent=item.summary.broad;
+      const broadLabel=document.createElement("span");broadLabel.className="summary-broad-label";broadLabel.textContent=item.aiSummary?"Section takeaway":"Analysis needed";
+      const broad=document.createElement("span");broad.className="summary-broad";broad.textContent=item.aiSummary?.takeaway||"Analyze the whole paper to see how this section contributes to the argument.";
     button.append(row,broadLabel,broad);
-    if(item.summary.narrow.length){
-      const narrowLabel=document.createElement("span");narrowLabel.className="summary-narrow-label";narrowLabel.textContent="Key details";
-      const narrow=document.createElement("ul");narrow.className="summary-narrow";
-      for(const detail of item.summary.narrow){const li=document.createElement("li");li.textContent=detail;narrow.appendChild(li);}
-      button.append(narrowLabel,narrow);
+    if(item.aiSummary){
+      const aiBuckets=[
+        {label:"Claim",text:item.aiSummary.claim},
+        {label:"Test / evidence",text:item.aiSummary.evidence},
+        {label:"Finding",text:item.aiSummary.finding},
+        {label:"Reasoning / limits",text:item.aiSummary.reasoning},
+      ].filter(bucket=>bucket.text);
+      if(aiBuckets.length){
+        const narrowLabel=document.createElement("span");narrowLabel.className="summary-narrow-label";narrowLabel.textContent="Research logic";
+        const narrow=document.createElement("div");narrow.className="summary-buckets";
+        for(const bucket of aiBuckets){
+          const row=document.createElement("div");row.className="summary-bucket";
+          const label=document.createElement("span");label.className="summary-bucket-label";label.textContent=bucket.label;
+          const text=document.createElement("span");text.className="summary-bucket-text";text.textContent=bucket.text;
+          row.append(label,text);narrow.appendChild(row);
+        }
+        button.append(narrowLabel,narrow);
+      }
     }
     button.onclick=()=>{
       const target=V.querySelector(`[data-n="${item.startPage}"]`);
@@ -430,32 +368,7 @@ function renderSummaryIndex(query=""){
 }
 async function buildSummaryIndex(){
   if(!cur||!pdf)return;
-  const pages=cur.pages||[];
-  const documentSentenceCounts=new Map();
-  const documentSentences=[];
-  for(let pageIndex=0;pageIndex<pages.length;pageIndex++){
-    for(const sentence of summarySentences(cleanSummaryText(pages[pageIndex]))){
-      const key=normalizeSummarySentence(sentence);
-      if(!key)continue;
-      documentSentenceCounts.set(key,(documentSentenceCounts.get(key)||0)+1);
-      documentSentences.push(sentence);
-    }
-  }
-  const documentUnique=[];
-  const documentKeys=new Set();
-  const rankedDocumentSentences=[...documentSentences].sort((a,b)=>{
-    const keyA=normalizeSummarySentence(a),keyB=normalizeSummarySentence(b);
-    const scoreA=scoreSummarySentence(a,documentSentenceCounts,keyA);
-    const scoreB=scoreSummarySentence(b,documentSentenceCounts,keyB);
-    return scoreB-scoreA;
-  });
-  for(const sentence of rankedDocumentSentences){
-    const key=normalizeSummarySentence(sentence);
-    if(documentKeys.has(key))continue;
-    documentKeys.add(key);
-    documentUnique.push(sentence);
-    if(documentUnique.length===4)break;
-  }
+  $("summaryGenerate").disabled=false;
   let entries=[];
   try{
     entries=flattenOutline(await pdf.getOutline()||[]);
@@ -473,53 +386,78 @@ async function buildSummaryIndex(){
     index=located.map((entry,i)=>{
       const startPage=entry.startPage;
       const endPage=Math.max(startPage,located[i+1]?located[i+1].startPage-1:pdf.numPages);
-      return {...entry,endPage,summary:makeSummary(pages,startPage,endPage,documentSentenceCounts)};
+      return {...entry,endPage};
     });
   }else{
     const sectionSize=10;
     for(let start=1;start<=pdf.numPages;start+=sectionSize){
       const end=Math.min(pdf.numPages,start+sectionSize-1);
-      index.push({title:`Section ${index.length+1}`,depth:0,startPage:start,endPage:end,summary:makeSummary(pages,start,end,documentSentenceCounts)});
+      index.push({title:`Section ${index.length+1}`,depth:0,startPage:start,endPage:end});
     }
   }
   cur.summaryIndex=index;
-  const distributedKeys=new Set();
-  for(const item of cur.summaryIndex){
-    const summary=item.summary;
-    const candidates=[summary.broad,...summary.narrow];
-    const retained=[];
-    for(const candidate of candidates){
-      const key=normalizeSummarySentence(candidate);
-      if(!key)continue;
-      let repeated=distributedKeys.has(key);
-      if(!repeated){
-        const words=[...new Set(key.split(" ").filter(word=>word.length>4))];
-        for(const existingKey of distributedKeys){
-          const overlap=words.filter(word=>existingKey.includes(word)).length;
-          if(words.length&&overlap>=Math.max(4,Math.floor(words.length*.6))){repeated=true;break;}
-        }
-      }
-      if(repeated)continue;
-      distributedKeys.add(key);retained.push(candidate);
-      if(retained.length===4)break;
-    }
-    summary.broad=retained[0]||"This section develops the discussion within the scope above.";
-    summary.narrow=retained.slice(1);
-  }
-  if(documentUnique.length){
-    const overview=documentUnique[0].length>240?documentUnique[0].slice(0,237)+"...":documentUnique[0];
-    const supporting=documentUnique.slice(1,3).map(sentence=>sentence.length>180?sentence.slice(0,177)+"...":sentence);
-    cur.executiveSummary=`Overall: ${overview}${supporting.length?" Key context: "+supporting.join(" ") :" "}`;
-  }else{
-    cur.executiveSummary="";
-  }
+  cur.executiveSummary="";
+  $("summaryStatus").textContent="Generate an analysis to connect each section to the paper's argument.";
   renderSummaryIndex($("summarySearch").value||"");
   setStatus(index.length?`Summary index: ${index.length} sections`:"Ready");
+}
+async function generateResearchSummaries(){
+  if(!cur||!cur.summaryIndex?.length)return;
+  const referenceId=cur.id;
+  const sections=cur.summaryIndex;
+  if(!cur.pages?.some(page=>String(page||"").trim())){
+    $("summaryStatus").textContent="No selectable text was extracted. Run OCR on this scanned PDF and reopen it before analyzing.";
+    return;
+  }
+  const paper=cur.pages.map((page,index)=>`[Page ${index+1}]\n${page}`).join("\n\n");
+  if(paper.length>FULL){
+    $("summaryStatus").textContent=`Whole-paper analysis needs ${paper.length.toLocaleString()} characters; this reader supports up to ${FULL.toLocaleString()} at once.`;
+    return;
+  }
+  const button=$("summaryGenerate");
+  button.disabled=true;
+  $("summaryStatus").textContent="Reading the whole paper and mapping its argument...";
+  const controller=new AbortController();
+  summaryCtrl=controller;
+  const sectionOutline=sections.map((item,index)=>`${index+1}. ${item.title} (pages ${item.startPage}-${item.endPage})`).join("\n");
+  const system=`You are an expert linguistics research assistant. Read the entire paper before summarizing any section. Explain the research argument, not random representative sentences. Identify what each section contributes to the paper's reasoning, what linguistic claim or question it addresses, how the author tests or supports it (for example with corpus data, elicitation, judgments, experiments, comparative evidence, or formal analysis), what is found, and how the evidence bears on the claim. Preserve important contrasts, counterexamples, limitations, and the author's degree of certainty. Do not invent details or force a category when the paper does not provide one; use an empty string for unsupported fields. Make each section distinct and avoid repeating the same general claim. Do not include page numbers, running headers, or bibliographic boilerplate in summary prose; page navigation is shown separately. Return only valid JSON with this shape: {"overall":"...","sections":[{"claim":"...","evidence":"...","finding":"...","reasoning":"...","takeaway":"..."}]}. Include exactly one sections item per supplied outline entry, in the same order. Keep each field concise but substantive, usually one or two sentences. Overall should explain the paper's question, main contribution, and conclusion as one connected argument.`;
+  try{
+    const response=await gem(system,`SECTION OUTLINE:\n${sectionOutline}\n\nFULL PAPER TEXT:\n${paper}`,7000,()=>{
+      if(cur?.id===referenceId)$("summaryStatus").textContent="Reading the whole paper and mapping its argument...";
+    },controller.signal);
+    if(cur?.id!==referenceId)return;
+    const json=response.trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,"");
+    const result=JSON.parse(json);
+    if(typeof result.overall!=="string"||!Array.isArray(result.sections)||result.sections.length!==sections.length){
+      throw new Error("The analysis did not return one complete summary for every section. Please try again.");
+    }
+    const required=["claim","evidence","finding","reasoning","takeaway"];
+    for(let i=0;i<sections.length;i++){
+      const summary=result.sections[i];
+      if(!summary||required.some(field=>typeof summary[field]!=="string")){
+        throw new Error("The analysis returned an incomplete section summary. Please try again.");
+      }
+      sections[i].aiSummary=Object.fromEntries(required.map(field=>[field,summary[field].trim()]));
+    }
+    cur.executiveSummary=result.overall.trim();
+    $("summaryStatus").textContent="Whole-paper analysis complete.";
+    renderSummaryIndex($("summarySearch").value||"");
+  }catch(error){
+    if(error.name!=="AbortError"&&cur?.id===referenceId){
+      $("summaryStatus").textContent=`Analysis failed: ${error.message}`;
+    }
+  }finally{
+    if(cur?.id===referenceId){
+      button.disabled=false;
+      if(summaryCtrl===controller)summaryCtrl=null;
+    }
+  }
 }
 $("summaryBtn").onclick=()=>{document.body.classList.toggle("summary");if(document.body.classList.contains("summary"))renderSummaryIndex($("summarySearch").value||"")};
 $("embeddedSummary").onclick=()=>{document.body.classList.toggle("summary");if(document.body.classList.contains("summary"))renderSummaryIndex($("summarySearch").value||"")};
 $("summaryClose").onclick=()=>document.body.classList.remove("summary");
 $("summarySearch").oninput=()=>renderSummaryIndex($("summarySearch").value);
+$("summaryGenerate").onclick=()=>void generateResearchSummaries();
 
 /* ---------- viewer ---------- */
 async function layout(preservePosition=false){
