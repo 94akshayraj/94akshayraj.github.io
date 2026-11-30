@@ -59,7 +59,8 @@ body.summary #summary{transform:none}
 .summary-generate button{flex:none;border:0;border-radius:8px;background:var(--accent);color:var(--chrome);padding:7px 10px;font:600 11px system-ui;cursor:pointer}
 .summary-generate button:disabled{opacity:.6;cursor:wait}
 #summaryStatus{margin:0 14px 8px;color:var(--mute);font-size:11px;line-height:1.4}
-#summaryIndex{flex:1;min-height:0;overflow:auto;padding:8px 10px 18px}
+#summaryScroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:8px 10px 18px}
+#summaryIndex{min-height:0}
 .summary-empty{padding:16px 8px;color:var(--mute);font-size:13px;line-height:1.5}
 .summary-overview{margin:8px 10px 10px;padding:12px;border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--accent) 8%,var(--chrome))}
 .summary-overview-label{display:block;margin-bottom:5px;color:var(--accent);font:700 10px system-ui;text-transform:uppercase;letter-spacing:.09em}
@@ -151,8 +152,10 @@ code{font:14px ui-monospace,Consolas,monospace;background:var(--desk);padding:1p
   <label class="summary-search"><span hidden>Search summary index</span><input id="summarySearch" type="search" placeholder="Search chapters"></label>
   <div class="summary-generate"><button id="summaryGenerate" type="button">Analyze whole paper</button><span>Uses your Gemini key to connect claims, evidence, and findings.</span></div>
   <div id="summaryStatus" aria-live="polite"></div>
-  <div id="summaryOverview"></div>
-  <div id="summaryIndex"></div>
+  <div id="summaryScroll">
+    <div id="summaryOverview"></div>
+    <div id="summaryIndex"></div>
+  </div>
 </aside>
 <main id="viewer"></main>
 <div id="empty"><h1>Open a book or paper</h1>
@@ -320,11 +323,12 @@ function renderSummaryIndex(query=""){
   }else{
     overview.textContent="";
   }
-  const visible=needle?items.filter(item=>(item.title+" "+JSON.stringify(item.aiSummary||"")).toLowerCase().includes(needle)):items;
+  const researchItems=items.filter(item=>!item.omitSummary);
+  const visible=needle?researchItems.filter(item=>(item.title+" "+JSON.stringify(item.aiSummary||"")).toLowerCase().includes(needle)):researchItems;
   box.textContent="";
   if(!visible.length){
     const empty=document.createElement("div");empty.className="summary-empty";
-    empty.textContent=items.length?"No chapters match this search.":"No readable chapter index is available.";
+    empty.textContent=!items.length?"No research sections were found in this document.":!researchItems.length?"No research-relevant sections to show; back matter is omitted.":"No chapters match this search.";
     box.appendChild(empty);return;
   }
   for(const item of visible){
@@ -375,21 +379,34 @@ async function buildSummaryIndex(){
   }catch{
     entries=[];
   }
-  const located=[];
+  const omitTitle=/\b(acknowledg(?:e)?ments?|references?|bibliograph(?:y|ies)|works cited|index|funding|conflicts? of interest|competing interests?|disclosures?|author contributions?|author notes?|data availability|ethics statements?|declarations?|supplement(?:al|ary) (?:materials?|information)|supporting information|append(?:ix|ices)|abbreviations?|table of contents|list of (?:figures|tables)|endnotes?|footnotes?|dedications?|prefaces?|forewords?|about the authors?)\b/i;
+  const outlinedEntries=[];
+  let omittedDepth=null;
   for(const entry of entries){
+    const excluded=omittedDepth!==null&&entry.depth>omittedDepth||omitTitle.test(entry.title);
+    if(excluded){
+      if(omittedDepth===null||entry.depth<=omittedDepth)omittedDepth=entry.depth;
+    }else{
+      omittedDepth=null;
+    }
+    outlinedEntries.push({...entry,excluded});
+  }
+  const located=[];
+  for(const entry of outlinedEntries){
     const startPage=await outlineDestPage(entry.dest);
     if(startPage&&startPage>=1&&startPage<=pdf.numPages)located.push({...entry,startPage});
   }
   located.sort((a,b)=>a.startPage-b.startPage);
   let index=[];
   if(located.length){
-    index=located.map((entry,i)=>{
+    index=located.filter(entry=>!entry.excluded).map(entry=>{
+      const i=located.indexOf(entry);
       const startPage=entry.startPage;
       const nextSection=located.slice(i+1).find(candidate=>candidate.depth<=entry.depth);
       const endPage=Math.max(startPage,nextSection?nextSection.startPage-1:pdf.numPages);
       return {...entry,endPage};
     });
-  }else{
+  }else if(!entries.length||outlinedEntries.some(entry=>!entry.excluded)){
     const sectionSize=10;
     for(let start=1;start<=pdf.numPages;start+=sectionSize){
       const end=Math.min(pdf.numPages,start+sectionSize-1);
@@ -430,9 +447,10 @@ async function generateResearchSummaries(){
     };
     const normalizeSummary=raw=>{
       if(!raw||typeof raw!=="object")return null;
+      if(raw.relevant===false)return {irrelevant:true};
       const fields=["claim","evidence","finding","reasoning","takeaway"];
       const summary=Object.fromEntries(fields.map(field=>[field,typeof raw[field]==="string"?raw[field].trim():""]));
-      if(!summary.takeaway)summary.takeaway=summary.claim||summary.finding;
+      if(!summary.takeaway)summary.takeaway=summary.claim||summary.finding||summary.evidence||summary.reasoning;
       return summary.takeaway?summary:null;
     };
     const overviewSystem=`Read the full linguistics paper and identify its central research question, main contribution, and overall conclusion as one connected argument. Ground every statement in the supplied text; do not infer missing findings. Ignore page numbers, headers, and bibliography. Return only JSON: {"overall":"one concise but substantive paragraph"}.`;
@@ -443,8 +461,8 @@ async function generateResearchSummaries(){
     cur.executiveSummary=overview.overall.trim();
     renderSummaryIndex($("summarySearch").value||"");
 
-    const analysisSystem=`You are an expert linguistics research assistant. Read the supplied section in the context of the paper's overall argument. Explain the section's specific contribution, not a random representative sentence. Capture its claim or question; how the author tests or supports it (corpus, elicitation, judgments, experiment, comparative data, or formal analysis); what the evidence shows; and how the author reasons from that evidence, including contrasts, counterexamples, limitations, or uncertainty. Keep sections distinct; do not repeat the paper's general claim unless this section advances it. Do not invent details or force unsupported categories: use an empty string when the text does not support a field. Do not include page numbers or running headers in prose. Return only JSON with exactly one object for each requested ID: {"summaries":[{"id":1,"claim":"...","evidence":"...","finding":"...","reasoning":"...","takeaway":"..."}]}. Each field should usually be one concise sentence. The takeaway should explain what this section adds to the paper's argument.`;
-    const singleSystem=`${analysisSystem} Return a single summary object directly, without the summaries array or ID: {"claim":"...","evidence":"...","finding":"...","reasoning":"...","takeaway":"..."}.`;
+    const analysisSystem=`You are an expert linguistics research assistant. Read the supplied section in the context of the paper's overall argument. Explain the section's specific contribution, not a random representative sentence. Capture its claim or question; how the author tests or supports it (corpus, elicitation, judgments, experiment, comparative data, or formal analysis); what the evidence shows; and how the author reasons from that evidence, including contrasts, counterexamples, limitations, or uncertainty. Keep sections distinct; do not repeat the paper's general claim unless this section advances it. Do not invent details or force unsupported categories: use an empty string when the text does not support a field. Do not include page numbers or running headers in prose. If the section is only acknowledgements, references, bibliography, funding, disclosures, author notes, or other back matter that does not advance the research argument, return relevant:false and no summary. Return only JSON with exactly one object for each requested ID, in the same order: {"summaries":[{"id":1,"relevant":true,"claim":"...","evidence":"...","finding":"...","reasoning":"...","takeaway":"..."}]}. Each field should usually be one concise sentence. The takeaway should explain what this section adds to the paper's argument.`;
+    const singleSystem=`${analysisSystem} Return a single summary object directly, without the summaries array or ID: {"relevant":true,"claim":"...","evidence":"...","finding":"...","reasoning":"...","takeaway":"..."}.`;
     const sectionText=section=>cur.pages.slice(section.startPage-1,section.endPage).map((text,index)=>`[Source page ${section.startPage+index}]\n${text}`).join("\n\n");
     const batchSize=3;
     const batchCount=Math.ceil(sections.length/batchSize);
@@ -454,7 +472,8 @@ async function generateResearchSummaries(){
       const parsed=parseJson(response);
       const summary=normalizeSummary(parsed.summary||parsed);
       if(!summary)throw new Error(`The response for "${section.title}" did not contain a usable takeaway.`);
-      section.aiSummary=summary;
+      section.omitSummary=!!summary.irrelevant;
+      section.aiSummary=summary.irrelevant?null:summary;
     };
     for(let offset=0;offset<sections.length;offset+=batchSize){
       if(cur?.id!==referenceId)return;
@@ -475,7 +494,7 @@ async function generateResearchSummaries(){
       if(parsedItems.length===batch.length&&parsedItems.every(item=>item&&item.id==null)){
         parsedItems.forEach((item,index)=>{
           const summary=normalizeSummary(item);
-          if(summary){batch[index].aiSummary=summary;assigned.add(batch[index]);}
+          if(summary){batch[index].omitSummary=!!summary.irrelevant;batch[index].aiSummary=summary.irrelevant?null:summary;assigned.add(batch[index]);}
         });
       }else{
         for(const item of parsedItems){
@@ -483,7 +502,7 @@ async function generateResearchSummaries(){
           const section=sections[id-1];
           if(!section||!batch.includes(section))continue;
           const summary=normalizeSummary(item);
-          if(summary){section.aiSummary=summary;assigned.add(section);}
+          if(summary){section.omitSummary=!!summary.irrelevant;section.aiSummary=summary.irrelevant?null:summary;assigned.add(section);}
         }
       }
       for(const section of batch){
@@ -497,7 +516,10 @@ async function generateResearchSummaries(){
       }
       renderSummaryIndex($("summarySearch").value||"");
     }
-    if(cur?.id===referenceId)$("summaryStatus").textContent="Whole-paper analysis complete.";
+    if(cur?.id===referenceId){
+      const omitted=sections.filter(section=>section.omitSummary).length;
+      $("summaryStatus").textContent=`Whole-paper analysis complete.${omitted?` ${omitted} back-matter section${omitted===1?" was":"s were"} omitted.`:""}`;
+    }
   }catch(error){
     if(error.name!=="AbortError"&&cur?.id===referenceId){
       $("summaryStatus").textContent=`Analysis failed: ${error.message}`;
