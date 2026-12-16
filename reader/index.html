@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="en">
 <head>
@@ -142,7 +143,7 @@ code{font:14px ui-monospace,Consolas,monospace;background:var(--desk);padding:1p
     <span id="zoomValue">100%</span>
     <button id="zoomIn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
   </div>
-  <button id="summaryBtn">Summary</button><button id="chatBtn">Chat</button><button id="focusReadBtn">FocusRead</button><button id="theme">Day</button><button id="keyBtn">Key</button>
+  <button id="summaryBtn">Summary</button><button id="chatBtn">Chat</button><button id="focusReadBtn">FocusRead</button><button id="theme">Day</button><button id="keyBtn">Key</button><button id="clearDataBtn" type="button">Clear data</button>
   <span id="status"></span>
 </header>
 <div id="embeddedPage" aria-live="polite">Page 1 / 1</div>
@@ -237,6 +238,7 @@ code{font:14px ui-monospace,Consolas,monospace;background:var(--desk);padding:1p
 </div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>window.READER_STORAGE_API = "https://script.google.com/macros/s/AKfycbwLJrm6oMJeIgnY_8DvNsVvH8LBNr95jLkAEKecXIYgaKkju504aWhtDo-GFOG3wnhk/exec";</script>
 <script>
 pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 const $=id=>document.getElementById(id),V=$("viewer"),sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -259,22 +261,63 @@ setTheme(THEMES.includes(LS.get("theme","day"))?LS.get("theme","day"):"day");
 updateZoomUI();
 $("theme").onclick=()=>setTheme(THEMES[(THEMES.indexOf(document.body.dataset.theme)+1)%3]);
 
-/* ---------- storage: PDFs live in this browser (IndexedDB) ---------- */
-const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open("aipdf",1);r.onupgradeneeded=()=>r.result.createObjectStore("docs",{keyPath:"id"});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
-const tx=async(m,f)=>{const db=await idb();return new Promise((res,rej)=>{const t=db.transaction("docs",m),q=f(t.objectStore("docs"));t.oncomplete=()=>res(q&&q.result);t.onerror=()=>rej(t.error)})};
+/* ---------- storage: browser library plus the public Google Drive library ---------- */
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open("aipdf",1);r.onupgradeneeded=()=>r.result.createObjectStore("docs",{keyPath:"id"});r.onsuccess=()=>{r.result.onversionchange=()=>r.result.close();res(r.result)};r.onerror=()=>rej(r.error)});
+const tx=async(m,f)=>{const db=await idb();return new Promise((res,rej)=>{const t=db.transaction("docs",m),q=f(t.objectStore("docs"));t.oncomplete=()=>{const result=q&&q.result;db.close();res(result)};t.onerror=()=>{const error=t.error;db.close();rej(error)};t.onabort=()=>{const error=t.error;db.close();rej(error)}})};
+const deleteReaderDatabase=()=>new Promise((res,rej)=>{
+  const request=indexedDB.deleteDatabase("aipdf");
+  request.onblocked=()=>setStatus("Close other reader tabs to finish clearing saved PDFs.");
+  request.onsuccess=()=>res();
+  request.onerror=()=>rej(request.error||new Error("Could not delete the reader's saved PDFs."));
+});
 const getLib=()=>{try{return JSON.parse(LS.get("lib","[]"))}catch{return[]}};
+const REMOTE_API=String(window.READER_STORAGE_API||"").replace(/\/+$/,"");
+let remoteLib=[];
 function refreshLib(){const s=$("docs");s.innerHTML="";const o=document.createElement("option");o.value="";o.textContent="Library";s.appendChild(o);
-  for(const d of getLib()){const e=document.createElement("option");e.value=d.id;e.textContent=d.name;s.appendChild(e)}if(cur)s.value=cur.id}
+  const localDocs=getLib();
+  if(localDocs.length){const group=document.createElement("optgroup");group.label="This browser";
+    for(const d of localDocs){const e=document.createElement("option");e.value=d.id;e.textContent=d.name;group.appendChild(e)}s.appendChild(group)}
+  if(remoteLib.length){const group=document.createElement("optgroup");group.label="Shared library";
+    for(const d of remoteLib){const e=document.createElement("option");e.value="remote:"+encodeURIComponent(d.id);e.textContent=d.name;group.appendChild(e)}s.appendChild(group)}
+  if(cur)s.value=cur.libraryValue||cur.id}
+function driveApi(params){
+  return new Promise((resolve,reject)=>{
+    const callback=`__readerDrive_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const script=document.createElement("script");
+    const cleanup=()=>{clearTimeout(timeout);delete window[callback];script.remove()};
+    const timeout=setTimeout(()=>{cleanup();reject(new Error("Google Drive did not respond in time."))},120000);
+    window[callback]=data=>{cleanup();if(data?.error)reject(new Error(data.error));else resolve(data)};
+    script.onerror=()=>{cleanup();reject(new Error("Could not load the Google Drive library endpoint."))};
+    script.src=`${REMOTE_API}?${new URLSearchParams({...params,callback})}`;
+    script.async=true;
+    document.head.appendChild(script);
+  });
+}
+function decodeDrivePdf(encoded){
+  if(typeof encoded!=="string")throw new Error("Google Drive returned no PDF data.");
+  const binary=atob(encoded),bytes=new Uint8Array(binary.length);
+  for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+  return bytes.buffer;
+}
+async function loadRemoteLibrary(){
+  if(!REMOTE_API)return;
+  try{
+    const data=await driveApi({action:"list"});
+    if(!Array.isArray(data.documents))throw new Error("Google Drive returned an invalid document list.");
+    remoteLib=data.documents.filter(d=>d&&typeof d.id==="string"&&typeof d.name==="string");
+    refreshLib();
+  }catch(error){setStatus("Shared library unavailable: "+error.message)}
+}
 async function hash(buf){try{const h=await crypto.subtle.digest("SHA-256",buf);return[...new Uint8Array(h)].slice(0,8).map(b=>b.toString(16).padStart(2,"0")).join("")}catch{return"f"+buf.byteLength}}
 async function extract(p){const out=[];for(let i=1;i<=p.numPages;i++){const pg=await p.getPage(i),tc=await pg.getTextContent();let t="";
   for(const it of tc.items)t+=it.str+(it.hasEOL?"\n":" ");out.push(t.replace(/[ \t]+/g," "));pg.cleanup();if(i%10===0)setStatus(`Reading text ${i}/${p.numPages}`)}return out}
-async function openBuf(buf,name,startPage){
+async function openBuf(buf,name,startPage,libraryValue=null,saveToLocalLibrary=true){
   if(summaryCtrl)summaryCtrl.abort();
   summaryCtrl=null;
   const id=await hash(buf);let d=null;try{d=await tx("readonly",s=>s.get(id))}catch{}
   pdf=await pdfjsLib.getDocument({data:buf.slice(0)}).promise;
   hls=JSON.parse(LS.get("hl:"+id,"[]"));chat=[];ctx=null;zoomLocked=false;renderChat();renderCtx();hideTip();closePanel();
-  cur={id,name,pages:d?d.pages:null,summaryIndex:[]};await layout();document.body.classList.add("has-doc");
+  cur={id,name,pages:d?d.pages:null,summaryIndex:[],libraryValue:libraryValue||id};await layout();document.body.classList.add("has-doc");
   const requestedPage=Number(startPage);
   const initialPage=Number.isFinite(requestedPage)&&requestedPage>0?requestedPage:1;
   const pageNumber=Math.max(1,Math.min(pdf.numPages,Math.trunc(Number.isFinite(initialPage)?initialPage:1)||1));
@@ -283,12 +326,23 @@ async function openBuf(buf,name,startPage){
   if(!d){setStatus("Reading text...");const pages=await extract(pdf);cur.pages=pages;
     try{await tx("readwrite",s=>s.put({id,name,pages,blob:new Blob([buf],{type:"application/pdf"})}))}catch{}}
   await buildSummaryIndex();
-  const l=getLib().filter(x=>x.id!==id);l.unshift({id,name});LS.set("lib",JSON.stringify(l.slice(0,50)));refreshLib();
+  if(saveToLocalLibrary){const l=getLib().filter(x=>x.id!==id);l.unshift({id,name});LS.set("lib",JSON.stringify(l.slice(0,50)))}
+  refreshLib();
   setStatus(cur.pages.join("").trim().length<300?"No readable text (scanned PDF?)":"Ready");
 }
 $("file").onchange=$("file2").onchange=async e=>{const f=e.target.files[0];if(f)try{await openBuf(await f.arrayBuffer(),f.name)}catch(x){setStatus("Error: "+x.message)}e.target.value=""};
-$("docs").onchange=async e=>{if(!e.target.value)return;try{const d=await tx("readonly",s=>s.get(e.target.value));
-  if(!d)return setStatus("That book is no longer stored in this browser.");await openBuf(await d.blob.arrayBuffer(),d.name,LS.get("page:"+d.id,"1"))}catch(x){setStatus("Error: "+x.message)}};
+$("docs").onchange=async e=>{const selected=e.target.value;if(!selected)return;try{
+  if(selected.startsWith("remote:")){
+    const key=decodeURIComponent(selected.slice(7)),doc=remoteLib.find(item=>item.id===key);
+    if(!doc)return setStatus("That book is no longer in the shared library.");
+    const data=await driveApi({action:"file",id:key});
+    const buffer=decodeDrivePdf(data.base64),id=await hash(buffer);
+    await openBuf(buffer,doc.name,LS.get("page:"+id,"1"),selected,false);
+    return;
+  }
+  const d=await tx("readonly",s=>s.get(selected));
+  if(!d)return setStatus("That book is no longer stored in this browser.");await openBuf(await d.blob.arrayBuffer(),d.name,LS.get("page:"+d.id,"1"),selected)
+}catch(x){setStatus("Error: "+x.message)}};
 document.addEventListener("dragover",e=>e.preventDefault());
 document.addEventListener("drop",async e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f&&f.type==="application/pdf")try{await openBuf(await f.arrayBuffer(),f.name)}catch(x){setStatus("Error: "+x.message)}});
 
@@ -892,7 +946,28 @@ $("chatSend").onclick=sendChat;$("chatIn").addEventListener("keydown",e=>{if(e.k
 function showKey(){$("key").value=cfg().key;$("model").value=cfg().model;$("modal").hidden=false}
 $("keyBtn").onclick=showKey;$("closeKey").onclick=()=>{$("modal").hidden=true};
 $("saveKey").onclick=()=>{LS.set("gkey",$("key").value.trim());LS.set("gmodel",$("model").value.trim()||"gemini-3.5-flash-lite");Object.keys(dead).forEach(k=>delete dead[k]);$("modal").hidden=true};
-refreshLib();renderChat();if(!cfg().key)showKey();
+function clearReaderLocalStorage(){
+  const keys=[];
+  for(let i=0;i<localStorage.length;i++){
+    const key=localStorage.key(i);
+    if(key==="gkey"||key==="gmodel"||key==="theme"||key==="lib"||key.startsWith("hl:")||key.startsWith("page:"))keys.push(key);
+  }
+  keys.forEach(key=>localStorage.removeItem(key));
+}
+$("clearDataBtn").onclick=async()=>{
+  if(!window.confirm("Clear this reader's saved PDFs, highlights, reading progress, theme, and Gemini key from this browser? This does not delete Google Drive files or data from other parts of the site."))return;
+  const button=$("clearDataBtn");
+  button.disabled=true;
+  try{
+    await deleteReaderDatabase();
+    clearReaderLocalStorage();
+    location.reload();
+  }catch(error){
+    button.disabled=false;
+    setStatus("Could not clear reader data: "+(error.message||"storage deletion failed"));
+  }
+};
+refreshLib();loadRemoteLibrary();renderChat();if(!cfg().key)showKey();
 </script>
 </body>
 </html>
