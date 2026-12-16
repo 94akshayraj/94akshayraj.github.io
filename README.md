@@ -108,8 +108,9 @@ provide a configurable CORS response for normal browser `fetch` requests.
 
 To add or remove a PDF later, change the contents of the Drive folder. If you
 edit the Apps Script code, deploy a new version. The endpoint has no upload or
-delete actions. PDF content is transferred through Apps Script as Base64, so
-very large files may exceed Google's response or execution limits.
+delete actions. PDFs are transferred through Apps Script in 8 MiB Base64 chunks
+to avoid oversized responses; very large files can still take time or hit
+Google's execution limits.
 
 Although the Drive folder can remain private, the public web app reads it as
 its owner. Anyone with the reader endpoint can therefore list and download its

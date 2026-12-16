@@ -272,6 +272,7 @@ const deleteReaderDatabase=()=>new Promise((res,rej)=>{
 });
 const getLib=()=>{try{return JSON.parse(LS.get("lib","[]"))}catch{return[]}};
 const REMOTE_API=String(window.READER_STORAGE_API||"").replace(/\/+$/,"");
+const DRIVE_CHUNK_BYTES=8*1024*1024;
 let remoteLib=[];
 function refreshLib(){const s=$("docs");s.innerHTML="";const o=document.createElement("option");o.value="";o.textContent="Library";s.appendChild(o);
   const localDocs=getLib();
@@ -299,11 +300,28 @@ function decodeDrivePdf(encoded){
   for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
   return bytes.buffer;
 }
+async function downloadDrivePdf(doc){
+  if(!Number.isSafeInteger(doc.size)||doc.size<1)throw new Error("The Google Drive script needs the latest version to download this PDF.");
+  const bytes=new Uint8Array(doc.size),chunks=Math.ceil(doc.size/DRIVE_CHUNK_BYTES);
+  for(let offset=0,index=0;offset<doc.size;offset+=DRIVE_CHUNK_BYTES,index++){
+    const length=Math.min(DRIVE_CHUNK_BYTES,doc.size-offset);
+    setStatus(`Downloading PDF from Drive: part ${index+1}/${chunks}...`);
+    const chunk=await driveApi({action:"file",id:doc.id,offset:String(offset),length:String(length)});
+    if(chunk.offset!==offset||chunk.totalSize!==doc.size)throw new Error("Google Drive returned inconsistent PDF data.");
+    const data=new Uint8Array(decodeDrivePdf(chunk.base64));
+    if(data.byteLength!==length)throw new Error("Google Drive returned an incomplete PDF part.");
+    bytes.set(data,offset);
+  }
+  return bytes.buffer;
+}
 async function loadRemoteLibrary(){
   if(!REMOTE_API)return;
   try{
     const data=await driveApi({action:"list"});
     if(!Array.isArray(data.documents))throw new Error("Google Drive returned an invalid document list.");
+    if(data.documents.some(d=>d&&(!Number.isSafeInteger(d.size)||d.size<1))){
+      throw new Error("The Google Apps Script needs the latest version. Update and redeploy Code.gs.");
+    }
     remoteLib=data.documents.filter(d=>d&&typeof d.id==="string"&&typeof d.name==="string");
     refreshLib();
   }catch(error){setStatus("Shared library unavailable: "+error.message)}
@@ -335,8 +353,7 @@ $("docs").onchange=async e=>{const selected=e.target.value;if(!selected)return;t
   if(selected.startsWith("remote:")){
     const key=decodeURIComponent(selected.slice(7)),doc=remoteLib.find(item=>item.id===key);
     if(!doc)return setStatus("That book is no longer in the shared library.");
-    const data=await driveApi({action:"file",id:key});
-    const buffer=decodeDrivePdf(data.base64),id=await hash(buffer);
+    const buffer=await downloadDrivePdf(doc),id=await hash(buffer);
     await openBuf(buffer,doc.name,LS.get("page:"+id,"1"),selected,false);
     return;
   }

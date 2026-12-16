@@ -1,4 +1,5 @@
 const PDF_FOLDER_ID = "1Gvgd8o1F4o3ZcyCKASMOPPYHRnNEo4l5";
+const PDF_CHUNK_BYTES = 8 * 1024 * 1024;
 
 function doGet(event) {
   const callback = String(event.parameter.callback || "");
@@ -13,7 +14,11 @@ function doGet(event) {
       return jsonp(callback, { documents: listPdfs() });
     }
     if (action === "file") {
-      return jsonp(callback, { base64: getPdf(event.parameter.id) });
+      return jsonp(callback, getPdfChunk(
+        event.parameter.id,
+        event.parameter.offset,
+        event.parameter.length,
+      ));
     }
     return jsonp(callback, { error: "Unknown action." });
   } catch (error) {
@@ -29,23 +34,39 @@ function listPdfs() {
   while (files.hasNext()) {
     const file = files.next();
     if (file.getMimeType() === MimeType.PDF) {
-      documents.push({ id: file.getId(), name: file.getName() });
+      documents.push({ id: file.getId(), name: file.getName(), size: file.getSize() });
     }
   }
   documents.sort((a, b) => a.name.localeCompare(b.name));
   return documents;
 }
 
-function getPdf(id) {
+function getPdfChunk(id, offset, length) {
   if (!/^[A-Za-z0-9_-]+$/.test(String(id || ""))) {
     throw new Error("Invalid PDF ID.");
+  }
+  const start = Number(offset);
+  const chunkLength = Number(length);
+  if (!Number.isSafeInteger(start) || start < 0
+      || !Number.isSafeInteger(chunkLength) || chunkLength < 1
+      || chunkLength > PDF_CHUNK_BYTES) {
+    throw new Error("Invalid PDF chunk range.");
   }
 
   const file = DriveApp.getFileById(id);
   if (file.getMimeType() !== MimeType.PDF || !isInLibraryFolder(file)) {
     throw new Error("PDF not found in the configured library.");
   }
-  return Utilities.base64Encode(file.getBlob().getBytes());
+  const bytes = file.getBlob().getBytes();
+  if (start >= bytes.length) {
+    throw new Error("PDF chunk starts beyond the end of the file.");
+  }
+  const end = Math.min(start + chunkLength, bytes.length);
+  return {
+    offset: start,
+    totalSize: bytes.length,
+    base64: Utilities.base64Encode(bytes.slice(start, end)),
+  };
 }
 
 function isInLibraryFolder(file) {

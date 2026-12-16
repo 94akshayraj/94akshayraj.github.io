@@ -16,6 +16,7 @@ function createFile({
     getBlob: () => ({ getBytes: () => Buffer.from(content) }),
     getId: () => id,
     getMimeType: () => mimeType,
+    getSize: () => Buffer.byteLength(content),
     getName: () => name,
     getParents: () => {
       let available = true;
@@ -85,13 +86,13 @@ describe("Google Apps Script reader library", () => {
 
     expect(parseJsonp(response, "readerCb")).toEqual({
       documents: [
-        { id: "pdf-2", name: "A paper.pdf" },
-        { id: "pdf-1", name: "Z paper.pdf" },
+        { id: "pdf-2", name: "A paper.pdf", size: 0 },
+        { id: "pdf-1", name: "Z paper.pdf", size: 0 },
       ],
     });
   });
 
-  it("returns PDF bytes only for PDFs belonging to the configured folder", () => {
+  it("returns a requested PDF chunk only for PDFs in the configured folder", () => {
     const script = createScript([
       createFile({ id: "pdf-1", name: "paper.pdf", mimeType: "application/pdf", content: "pdf" }),
       createFile({
@@ -103,15 +104,31 @@ describe("Google Apps Script reader library", () => {
     ]);
 
     const response = script.doGet({
-      parameter: { action: "file", id: "pdf-1", callback: "readerCb" },
+      parameter: { action: "file", id: "pdf-1", offset: "1", length: "2", callback: "readerCb" },
     });
-    expect(parseJsonp(response, "readerCb").base64).toBe("cGRm");
+    expect(parseJsonp(response, "readerCb")).toEqual({
+      offset: 1,
+      totalSize: 3,
+      base64: "ZGY=",
+    });
 
     const outsideFolder = script.doGet({
-      parameter: { action: "file", id: "pdf-2", callback: "readerCb" },
+      parameter: { action: "file", id: "pdf-2", offset: "0", length: "2", callback: "readerCb" },
     });
     expect(parseJsonp(outsideFolder, "readerCb")).toHaveProperty("error");
     expect(script.console.error).toHaveBeenCalledOnce();
+  });
+
+  it("rejects invalid chunk ranges", () => {
+    const script = createScript([
+      createFile({ id: "pdf-1", name: "paper.pdf", mimeType: "application/pdf", content: "pdf" }),
+    ]);
+
+    const response = script.doGet({
+      parameter: { action: "file", id: "pdf-1", offset: "-1", length: "2", callback: "readerCb" },
+    });
+
+    expect(parseJsonp(response, "readerCb")).toHaveProperty("error");
   });
 
   it("rejects invalid JSONP callbacks", () => {
